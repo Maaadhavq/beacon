@@ -1,0 +1,29 @@
+# --- API ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+
+# --- Warehouse ---
+sqlalchemy>=2.0.0
+# Azure SQL driver. pymssql ships wheels with a statically linked FreeTDS that
+# has SSL, so it talks to Azure SQL with zero system packages -- on Windows and
+# on python:3.12-slim alike. pyodbc would need the msodbcsql18 apt stanza in the
+# Dockerfile; see docs/DECISIONS.md for the swap if pymssql ever misbehaves.
+pymssql>=2.3.0
+python-dotenv>=1.0.0
+
+# --- Landing zone / data ---
+azure-storage-blob>=12.19.0
+pandas>=2.0.0
+pyarrow>=15.0.0
+
+# --- Statistics ---
+numpy>=1.26.0
+scipy>=1.11.0          # >=1.11 for stats.false_discovery_control (our BH cross-check)
+
+# --- Real ingestion path ---
+requests>=2.31.0
+
+# --- Dev / testing ---
+pytest>=8.0.0
+httpx>=0.28.0

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tests / tooling
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets -- never commit a connection string
+.env
+local.settings.json
+
+# Local warehouse + landing zone (regenerate with `python -m beacon.generate.emit`)
+data/
+*.db
+
+# Azure Functions build artifacts
+functions/.python_packages/
+functions/bin/
+functions/obj/
+
+# OS
+Thumbs.db
+.DS_Store
