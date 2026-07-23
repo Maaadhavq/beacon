@@ -15,7 +15,11 @@ python-dotenv>=1.0.0
 # --- Landing zone / data ---
 azure-storage-blob>=12.19.0
 pandas>=2.0.0
-pyarrow>=15.0.0
+# Pinned rather than floated: on this Windows dev box the newest pyarrow wheel
+# (25.x) trips Smart App Control -- its _compute DLL has no established
+# reputation yet and gets blocked at import. 23.0.1 is already trusted locally
+# and has manylinux wheels for CI/Docker, so it is safe everywhere.
+pyarrow==23.0.1
 
 # --- Statistics ---
 numpy>=1.26.0
