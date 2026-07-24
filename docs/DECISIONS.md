@@ -202,9 +202,14 @@ looks:
 
 | Analysis | False-positive rate |
 |---|---|
-| Fixed sample, tested once | 0.0515 |
-| **Naive daily peeking** | **0.2218** — 4.4× nominal |
-| O'Brien-Fleming guardrail | 0.0204 |
+| Fixed sample, tested once | 0.052 |
+| **Naive daily peeking** | **0.222** — 4.4× nominal |
+| O'Brien-Fleming guardrail | 0.020 |
+
+(Three significant figures on purpose — these are Monte Carlo estimates with a
+standard error around 0.0015, and the trailing digit moves with the NumPy
+version. See the note in the README; the tests assert tolerance bands, not
+values.)
 
 The guardrail lands *below* α rather than on it. For a guardrail that is the
 correct direction to err, and it costs some power at the final look — which is

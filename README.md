@@ -121,14 +121,24 @@ Produced by `python -m beacon.stats.simulation`, not quoted from a textbook.
 
 | Study | Result |
 |---|---|
-| False-positive rate under a true null | **0.0521** vs nominal 0.050 (+1.36 Monte Carlo SE) |
-| Empirical power at n=154,304/arm | **79.9%** vs 80.0% analytic |
-| True lift 0.2000 pp | recovered **0.2000 pp** — error **0.0000 pp** |
+| False-positive rate under a true null | **0.052** vs nominal 0.050 (within 1.4 Monte Carlo SE) |
+| Empirical power at n=154,304/arm | **~80%** vs 80.0% analytic |
+| True lift 0.2000 pp | recovered **0.2000 pp** — error **< 0.001 pp** |
 | Winner's curse | significant runs overstate the effect by **1.13×** |
 
 `required_sample_size` computed 154,304/arm from a closed form; the Monte Carlo
-independently landed at 79.9% against the 80% target. Two separate code paths
-agreeing is the point.
+independently landed on the 80% target. Two separate code paths agreeing is the
+point.
+
+> **On precision.** These are Monte Carlo estimates, so the trailing digits are
+> noise: at 20,000 simulations the standard error on a 5% rate is ~0.0015. The
+> studies are seeded and reproducible on a fixed environment, but NumPy does not
+> guarantee identical distribution streams across versions — this repository's CI
+> (NumPy 2.5) reports 0.0515 where a local run on NumPy 2.2 reports 0.0521.
+>
+> That is why the tests assert **tolerance bands derived from the Monte Carlo
+> standard error**, never fixed values. A calibration claim that only holds for
+> one RNG stream is not a calibration claim. Both environments pass.
 
 ### The cost of peeking
 
