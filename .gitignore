@@ -26,3 +26,6 @@ functions/obj/
 # OS
 Thumbs.db
 .DS_Store
+
+# Local editor/agent config
+.claude/
