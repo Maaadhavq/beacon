@@ -28,6 +28,13 @@ scipy>=1.11.0          # >=1.11 for stats.false_discovery_control (our BH cross-
 # --- Real ingestion path ---
 requests>=2.31.0
 
+# --- Observability ---
+# The current package. Most tutorials still show opencensus-ext-azure, which is
+# deprecated. configure_azure_monitor() auto-instruments FastAPI and logging in
+# one call, and beacon.api.main degrades to a warning if it is absent, so
+# telemetry can never fail a deploy.
+azure-monitor-opentelemetry>=1.6.0
+
 # --- Dev / testing ---
 pytest>=8.0.0
 httpx>=0.28.0
