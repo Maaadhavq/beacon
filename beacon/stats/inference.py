@@ -15,6 +15,14 @@ import numpy as np
 from scipy.stats import norm, t as student_t
 
 
+def _json_float(value):
+    """A builtin float, or None when the value has no JSON representation."""
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
 @dataclass
 class TestResult:
     """One metric, one comparison, everything needed to act on it."""
@@ -36,25 +44,35 @@ class TestResult:
     statistic: float
     p_value: float
     alpha: float
-    degrees_of_freedom: float = float("inf")
+    # None for a z-test, which has no degrees of freedom. Not `inf`: JSON has no
+    # way to express infinity, and a readout that cannot be serialised is a
+    # readout that cannot be served.
+    degrees_of_freedom: float = None
     # Filled in by the Benjamini-Hochberg pass once the full metric set is known.
     q_value: float = None
     significant_raw: bool = field(init=False)
 
     def __post_init__(self):
-        # Cast every numeric field to a builtin float. SciPy hands back
-        # numpy scalars, which propagate into numpy bools through comparisons
-        # and then fail `json.dumps` in the API layer -- a failure that would
-        # otherwise surface only once a readout was served over HTTP.
+        # Normalise every numeric field to a builtin, JSON-expressible float.
+        #
+        # Two distinct hazards, both of which only bite once a readout is served
+        # over HTTP. SciPy returns numpy scalars, which propagate into numpy
+        # bools through comparisons and are not JSON-encodable. And several
+        # fields are legitimately non-finite -- a z-test has infinite degrees of
+        # freedom, and relative effect is NaN when the control rate is zero --
+        # which `json.dumps` quietly emits as `Infinity` and `NaN`, tokens that
+        # are not valid JSON and that strict encoders such as the one behind
+        # FastAPI reject outright. Non-finite becomes null.
         for field_name in (
             "control_value", "treatment_value", "absolute_effect", "relative_effect",
             "standard_error", "ci_low", "ci_high", "statistic", "p_value",
-            "alpha", "degrees_of_freedom",
+            "degrees_of_freedom",
         ):
-            setattr(self, field_name, float(getattr(self, field_name)))
+            setattr(self, field_name, _json_float(getattr(self, field_name)))
+        self.alpha = float(self.alpha)
         self.control_n = int(self.control_n)
         self.treatment_n = int(self.treatment_n)
-        self.significant_raw = bool(self.p_value < self.alpha)
+        self.significant_raw = bool(self.p_value is not None and self.p_value < self.alpha)
 
     @property
     def significant(self) -> bool:

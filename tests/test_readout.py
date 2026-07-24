@@ -7,6 +7,7 @@ it refuses to produce one when randomisation is broken.
 """
 
 import json
+import math
 
 import pandas as pd
 import pytest
@@ -203,18 +204,40 @@ def test_pivoting_events_produces_a_nested_funnel():
 # --- Serialisation -----------------------------------------------------------
 
 
-def test_the_readout_serialises_to_json(readout):
-    """It is served over HTTP in Phase 4, so numpy scalars must not survive."""
+def test_the_readout_serialises_to_strict_json(readout):
+    """`allow_nan=False` is the whole point of this test.
+
+    Python's default encoder happily emits `NaN` and `Infinity`, which are not
+    valid JSON and which strict encoders -- including the one behind FastAPI --
+    reject. An earlier version of this test used the permissive default and so
+    passed while the HTTP endpoint returned a 500: a z-test carries infinite
+    degrees of freedom, and relative effect is NaN when the control rate is zero.
+    Serialising the way the server does is the only version of this test worth
+    having.
+    """
     payload = readout.to_dict()
-    encoded = json.dumps(payload)  # raises TypeError on any numpy scalar
+    encoded = json.dumps(payload, allow_nan=False)  # raises on NaN/Infinity/numpy
     assert json.loads(encoded)["experiment_id"] == readout.experiment_id
     assert payload["srm"]["verdict"] == "BALANCED"
     assert len(payload["metrics"]) == len(readout.metrics)
 
 
+def test_no_metric_carries_a_non_finite_number(readout):
+    for metric in readout.metrics:
+        for key, value in metric.to_dict().items():
+            if isinstance(value, float):
+                assert math.isfinite(value), f"{metric.metric}.{key} is {value}"
+
+
+def test_a_z_test_reports_no_degrees_of_freedom(readout):
+    """None, not infinity -- JSON cannot express the latter."""
+    assert readout.metric("purchase_rate").degrees_of_freedom is None
+    assert readout.metric("revenue_per_user").degrees_of_freedom > 0
+
+
 def test_a_blocked_readout_also_serialises():
     blocked, _ = readout_from_config(srm_skew=0.02, n_users=100_000)
-    payload = json.loads(json.dumps(blocked.to_dict()))
+    payload = json.loads(json.dumps(blocked.to_dict(), allow_nan=False))
     assert payload["verdict"] == "BLOCKED_SRM"
     assert payload["metrics"] == []
 
