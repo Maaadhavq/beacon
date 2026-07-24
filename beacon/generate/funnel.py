@@ -140,6 +140,12 @@ def simulate(cfg: ExperimentConfig) -> SimulatedExperiment:
     revenue[purchasers] = np.exp(
         cfg.revenue_log_mean + cfg.revenue_log_sd * z_spend[purchasers]
     )
+    # Rounded to cents exactly once, here at the source. Money is stored in
+    # cents, so if the ground truth were computed from unrounded values it would
+    # disagree with the data it claims to describe -- by only a few parts per
+    # million, which is precisely the kind of discrepancy that wastes an hour
+    # later when a round-trip test fails for no visible reason.
+    revenue = np.round(revenue, 2)
 
     # Pre-experiment covariates. Measured before assignment, so they cannot have
     # been affected by the treatment -- the condition CUPED requires.
@@ -201,7 +207,6 @@ def _build_events(cfg, rng, user_ids, variant, assigned_at, converted, revenue) 
         )
 
     events = pd.concat(frames, ignore_index=True)
-    events["revenue"] = events["revenue"].round(2)
     # Partition key is derived from the event's own timestamp, so the loader's
     # "timestamp belongs to its partition" check is a genuine integrity test of
     # the writer rather than a tautology.

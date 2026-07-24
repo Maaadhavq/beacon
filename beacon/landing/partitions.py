@@ -38,6 +38,15 @@ def ground_truth_key(experiment_id: str) -> str:
     return f"users/experiment_id={experiment_id}/ground_truth.json"
 
 
+def external_key(source: str, dt: date) -> str:
+    """Real-world feeds land beside the generated data, under their own prefix."""
+    return f"external/{source}/dt={dt:%Y-%m-%d}/events.parquet"
+
+
+def external_prefix(source: str = "") -> str:
+    return f"external/{source}" if source else "external/"
+
+
 def parse_dt(key: str) -> date:
     """Recover the partition date from a key.
 
