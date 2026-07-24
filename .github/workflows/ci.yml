@@ -1,0 +1,194 @@
+name: CI/CD
+
+# Deploy jobs are gated on their secrets actually existing, so this pipeline is
+# green from the first push -- before any Azure resource is created. A workflow
+# that fails red until infrastructure catches up trains you to ignore it, which
+# is worse than not having one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.12"
+  IMAGE_NAME: beacon
+  AZURE_RESOURCE_GROUP: rg-beacon
+  AZURE_CONTAINER_APP: beacon-api
+  AZURE_FUNCTION_APP: beacon-loader
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run tests
+        # Excludes `network` (the live Wikipedia endpoint -- CI must not fail
+        # because a third party is having an afternoon) and `slow` (the
+        # full-scale simulation studies, which run separately below).
+        run: pytest -q -m "not slow and not network"
+
+      - name: Statistical validation study
+        # The headline numbers, printed into the build log on every commit. If a
+        # change quietly broke calibration, this is where it shows up.
+        run: |
+          pytest -q -m slow -s
+          python -m beacon.stats.simulation --sims 5000
+
+  config:
+    name: Detect available secrets
+    runs-on: ubuntu-latest
+    outputs:
+      has_dockerhub: ${{ steps.check.outputs.has_dockerhub }}
+      has_azure: ${{ steps.check.outputs.has_azure }}
+    steps:
+      - id: check
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ]; then
+            echo "has_dockerhub=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_dockerhub=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::DOCKERHUB_USERNAME not set -- skipping image build."
+          fi
+          if [ -n "$AZURE_CREDENTIALS" ]; then
+            echo "has_azure=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_azure=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AZURE_CREDENTIALS not set -- skipping deploy."
+          fi
+
+  docker-build:
+    name: Build image
+    runs-on: ubuntu-latest
+    needs: [test, config]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Always builds, even on a pull request and even without Docker Hub
+      # credentials. The Dockerfile is code, and an image that stopped building
+      # should fail review rather than surface at deploy time.
+      - name: Build (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:ci
+
+      - name: Smoke-test the image
+        # Proves the container actually serves before anything is published.
+        run: |
+          docker run -d --name beacon-ci -p 8000:8000 ${{ env.IMAGE_NAME }}:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health > /dev/null; then
+              echo "container healthy after ${i}s"
+              curl -fsS http://localhost:8000/health
+              docker rm -f beacon-ci
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "container never became healthy"; docker logs beacon-ci; exit 1
+
+      - name: Log in to Docker Hub
+        if: needs.config.outputs.has_dockerhub == 'true' && github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push
+        if: needs.config.outputs.has_dockerhub == 'true' && github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+  deploy-api:
+    name: Deploy API to Container Apps
+    runs-on: ubuntu-latest
+    needs: [docker-build, config]
+    if: needs.config.outputs.has_azure == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Update the container app
+        # Pins the image to the commit SHA rather than :latest, so a rollback is
+        # `az containerapp update --image <previous-sha>` instead of an archaeology
+        # exercise.
+        run: |
+          az containerapp update \
+            --name ${{ env.AZURE_CONTAINER_APP }} \
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --image ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+      - name: Verify the deployment serves
+        run: |
+          URL=$(az containerapp show \
+            --name ${{ env.AZURE_CONTAINER_APP }} \
+            --resource-group ${{ env.AZURE_RESOURCE_GROUP }} \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          echo "deployed to https://$URL"
+          # Container Apps scales to zero, so the first request is a cold start.
+          for i in $(seq 1 30); do
+            if curl -fsS "https://$URL/health" > /dev/null; then
+              curl -fsS "https://$URL/health"; echo
+              echo "### Deployed: https://$URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "health check never passed"; exit 1
+
+  deploy-function:
+    name: Deploy loader to Azure Functions
+    runs-on: ubuntu-latest
+    needs: [test, config]
+    if: needs.config.outputs.has_azure == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stage the function package
+        # The Function App root must contain everything it imports, so the
+        # beacon package is copied in beside function_app.py. Done here rather
+        # than committed as a duplicate, so there is exactly one copy of the
+        # loader in the repository and it is the one the tests cover.
+        run: |
+          cp -r beacon functions/beacon
+          ls functions
+
+      - uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Publish
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ env.AZURE_FUNCTION_APP }}
+          package: functions
+          # Remote build: Azure installs requirements on a Linux worker, so this
+          # never needs Azure Functions Core Tools installed anywhere.
+          scm-do-build-during-deployment: true
+          enable-oryx-build: true
