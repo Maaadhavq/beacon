@@ -1,0 +1,33 @@
+# Local run, identical to what Container Apps will run.
+#
+# No database service here: Beacon defaults to SQLite, so `docker compose up`
+# gives a working API with no external dependency at all. Point DATABASE_URL at
+# Azure SQL to run the container against the real warehouse.
+
+services:
+  api:
+    build: .
+    image: beacon:local
+    ports:
+      - "8002:8000"
+    environment:
+      ENVIRONMENT: development
+      # The warehouse and landing zone live on the mounted volume below, so data
+      # seeded on the host is visible in the container and survives a rebuild.
+      DATABASE_URL: sqlite:////data/beacon.db
+      LOCAL_LAKE_ROOT: /data/lake
+      READOUT_CACHE_TTL_SECONDS: 300
+      # Uncomment to run against Azure instead:
+      # DATABASE_URL: mssql+pymssql://USER:PASSWORD@SERVER.database.windows.net:1433/beacon
+      # AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING}
+      # APPLICATIONINSIGHTS_CONNECTION_STRING: ${APPLICATIONINSIGHTS_CONNECTION_STRING}
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped

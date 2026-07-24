@@ -6,14 +6,15 @@ are used because they are the convention every downstream engine understands --
 if Beacon ever grew a Synapse or Fabric layer, it could query this lake in place
 with no reorganisation.
 
-    events/dt=2026-07-22/events.parquet
+    events/experiment_id=exp_checkout_v2/dt=2026-07-22/events.parquet
     users/experiment_id=exp_checkout_v2/users.parquet
     users/experiment_id=exp_checkout_v2/ground_truth.json
 
-Events are partitioned by date because that is how they are loaded (one
-partition per Function run) and how they are analysed (cumulative by day, for
-the sequential test). Users are partitioned by experiment because assignment is
-a property of the experiment, not of a day.
+Events are keyed by experiment first, then by date. Experiment first because a
+platform runs many at once and a shared `events/dt=.../` path would have them
+silently overwriting each other's partitions. Date second because that is how
+they are loaded (one partition per Function run) and how they are analysed
+(cumulative by day, for the sequential test).
 """
 
 import re
@@ -22,12 +23,12 @@ from datetime import date, datetime
 DT_PATTERN = re.compile(r"dt=(\d{4}-\d{2}-\d{2})")
 
 
-def events_key(dt: date) -> str:
-    return f"events/dt={dt:%Y-%m-%d}/events.parquet"
+def events_key(dt: date, experiment_id: str) -> str:
+    return f"events/experiment_id={experiment_id}/dt={dt:%Y-%m-%d}/events.parquet"
 
 
-def events_prefix() -> str:
-    return "events/"
+def events_prefix(experiment_id: str = None) -> str:
+    return f"events/experiment_id={experiment_id}/" if experiment_id else "events/"
 
 
 def users_key(experiment_id: str) -> str:

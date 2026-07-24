@@ -43,6 +43,11 @@ class ExperimentConfig:
     n_users: int = 60_000
     n_days: int = 14
     start_date: date = None  # defaults to n_days ending yesterday
+    # Prefixes the generated user ids. Distinct experiments get distinct
+    # prefixes so they address separate user populations -- otherwise they would
+    # collide in dim_user (user_id is globally unique) and the second experiment
+    # loaded would silently inherit the first one's pre-period covariates.
+    user_prefix: str = "u"
 
     # --- The ground truth -------------------------------------------------
     # Stated as explicit rates per arm rather than as a multiplier, so there is

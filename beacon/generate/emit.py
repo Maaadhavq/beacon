@@ -33,7 +33,7 @@ def run(cfg, zone: LandingZone) -> dict:
 
     written = []
     for dt, chunk in sim.events.groupby("dt", sort=True):
-        key = partitions.events_key(dt)
+        key = partitions.events_key(dt, cfg.experiment_id)
         # `dt` is the partition key itself; keeping it as a column too would be
         # redundant and would let the two disagree.
         zone.write_parquet(chunk.drop(columns=["dt"]), key)

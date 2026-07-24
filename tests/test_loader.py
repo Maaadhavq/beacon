@@ -1,4 +1,4 @@
-"""Loader tests: the star schema, idempotency, and the quality gate.
+﻿"""Loader tests: the star schema, idempotency, and the quality gate.
 
 Runs against in-memory SQLite with a `StaticPool` so every session in a test
 shares one database -- the same fixture shape as sensor-data-pipeline's
@@ -132,7 +132,7 @@ def test_a_partition_loads_its_events(db, landed):
 
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
 
-    landed_rows = len(zone.read_parquet(partitions.events_key(partition_dt)))
+    landed_rows = len(zone.read_parquet(partitions.events_key(partition_dt, cfg.experiment_id)))
     assert result["status"] == "success"
     assert result["rows_loaded"] == landed_rows
     assert result["rows_rejected"] == 0  # generated data is clean by construction
@@ -222,10 +222,10 @@ def test_an_event_that_moved_to_a_different_day_is_still_deduplicated(db, landed
     loaded = count(db, FctEvent)
 
     # Re-land that partition's rows under tomorrow's date, ids unchanged.
-    frame = zone.read_parquet(partitions.events_key(original_dt))
+    frame = zone.read_parquet(partitions.events_key(original_dt, cfg.experiment_id))
     shifted_dt = original_dt + timedelta(days=90)
     frame["event_ts"] = pd.to_datetime(frame["event_ts"]) + pd.Timedelta(days=90)
-    zone.write_parquet(frame, partitions.events_key(shifted_dt))
+    zone.write_parquet(frame, partitions.events_key(shifted_dt, cfg.experiment_id))
 
     result = load_events_partition(db, zone, shifted_dt, cfg.experiment_id)
 
@@ -264,7 +264,7 @@ def test_the_audit_ledger_records_every_attempt(db, landed):
 
 def test_already_loaded_reflects_the_ledger(db, landed):
     cfg, zone, _ = landed
-    key = partitions.events_key(cfg.dates[0])
+    key = partitions.events_key(cfg.dates[0], cfg.experiment_id)
     assert not already_loaded(db, key)
     run(db, zone, experiment_id=cfg.experiment_id, load_all=True)
     assert already_loaded(db, key)
@@ -273,8 +273,9 @@ def test_already_loaded_reflects_the_ledger(db, landed):
 # --- Data quality ------------------------------------------------------------
 
 
-def _corrupt(zone, partition_dt, mutate):
-    key = partitions.events_key(partition_dt)
+def _corrupt(zone, partition_dt, experiment_id, mutate):
+    """Rewrite a landed partition through `mutate`, to exercise the quality gate."""
+    key = partitions.events_key(partition_dt, experiment_id)
     frame = zone.read_parquet(key)
     zone.write_parquet(mutate(frame), key)
     return key
@@ -289,7 +290,7 @@ def test_bad_rows_are_quarantined_with_the_rule_that_caught_them(db, landed):
         frame.loc[frame.index[:3], "event_type"] = "teleport"
         return frame
 
-    _corrupt(zone, partition_dt, mutate)
+    _corrupt(zone, partition_dt, cfg.experiment_id, mutate)
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
 
     assert result["rows_rejected"] == 3
@@ -304,9 +305,9 @@ def test_a_rejected_row_is_not_loaded(db, landed):
     cfg, zone, _ = landed
     load_users(db, zone, cfg.experiment_id)
     partition_dt = cfg.dates[0]
-    original = len(zone.read_parquet(partitions.events_key(partition_dt)))
+    original = len(zone.read_parquet(partitions.events_key(partition_dt, cfg.experiment_id)))
 
-    _corrupt(zone, partition_dt, lambda f: f.assign(
+    _corrupt(zone, partition_dt, cfg.experiment_id, lambda f: f.assign(
         variant=["martian"] * 2 + list(f["variant"][2:])
     ))
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
@@ -326,7 +327,7 @@ def test_each_reject_carries_exactly_one_reason(db, landed):
         frame.loc[frame.index[:4], "event_type"] = None
         return frame
 
-    _corrupt(zone, partition_dt, mutate)
+    _corrupt(zone, partition_dt, cfg.experiment_id, mutate)
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
 
     assert result["rows_rejected"] == 4
@@ -339,7 +340,7 @@ def test_a_wholesale_break_fails_the_load_loudly(db, landed):
     load_users(db, zone, cfg.experiment_id)
     partition_dt = cfg.dates[0]
 
-    _corrupt(zone, partition_dt, lambda f: f.assign(event_type="teleport"))
+    _corrupt(zone, partition_dt, cfg.experiment_id, lambda f: f.assign(event_type="teleport"))
 
     with pytest.raises(DataQualityError, match="exceeds threshold"):
         load_events_partition(db, zone, partition_dt, cfg.experiment_id)
@@ -350,7 +351,7 @@ def test_a_wholesale_break_fails_the_load_loudly(db, landed):
     ).scalar_one()
     assert "reject rate" in failure.detail
     # A failed load leaves no success in the ledger, so a retry will run again.
-    assert not already_loaded(db, partitions.events_key(partition_dt))
+    assert not already_loaded(db, partitions.events_key(partition_dt, cfg.experiment_id))
 
 
 def test_events_in_the_wrong_partition_are_caught(db, landed):
@@ -362,7 +363,7 @@ def test_events_in_the_wrong_partition_are_caught(db, landed):
         frame.loc[frame.index[:2], "event_ts"] = pd.Timestamp("2019-01-01 12:00:00")
         return frame
 
-    _corrupt(zone, partition_dt, mutate)
+    _corrupt(zone, partition_dt, cfg.experiment_id, mutate)
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
     assert result["by_rule"] == {"partition_mismatch": 2}
 
@@ -376,7 +377,7 @@ def test_events_referencing_unknown_users_are_caught(db, landed):
         frame.loc[frame.index[:2], "user_id"] = "u9999999"
         return frame
 
-    _corrupt(zone, partition_dt, mutate)
+    _corrupt(zone, partition_dt, cfg.experiment_id, mutate)
     result = load_events_partition(db, zone, partition_dt, cfg.experiment_id)
     assert result["by_rule"] == {"unknown_user": 2}
 
@@ -384,7 +385,7 @@ def test_events_referencing_unknown_users_are_caught(db, landed):
 def test_dq_summary_aggregates_by_rule(db, landed):
     cfg, zone, _ = landed
     load_users(db, zone, cfg.experiment_id)
-    _corrupt(zone, cfg.dates[0], lambda f: f.assign(
+    _corrupt(zone, cfg.dates[0], cfg.experiment_id, lambda f: f.assign(
         event_type=["teleport"] * 3 + list(f["event_type"][3:])
     ))
     load_events_partition(db, zone, cfg.dates[0], cfg.experiment_id)
@@ -473,3 +474,5 @@ def test_warehouse_counts_reports_every_table(db, landed):
 def test_an_unknown_experiment_yields_an_empty_frame(db):
     assert user_frame(db, "does_not_exist").empty
     assert experiment_meta(db, "does_not_exist") is None
+
+

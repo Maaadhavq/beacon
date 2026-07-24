@@ -236,6 +236,9 @@ def main() -> None:
 
     print()
     print(f"  fetched       {summary['fetched']:,} changes from en.wikipedia.org")
+    print(f"  status        {summary['status']}"
+          + ("   (this partition was already loaded -- pass --force to reload)"
+             if summary["status"] == "skipped" else ""))
     print(f"  loaded        {summary.get('rows_loaded', 0):,}")
     print(f"  rejected      {summary.get('rows_rejected', 0):,}  "
           f"{summary.get('by_rule', {})}")

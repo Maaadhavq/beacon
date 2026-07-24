@@ -279,7 +279,7 @@ def load_events_partition(
     db, zone: LandingZone, partition_dt: date, experiment_id: str, force: bool = False
 ) -> dict:
     """Validate and load one day of events."""
-    source_key = partitions.events_key(partition_dt)
+    source_key = partitions.events_key(partition_dt, experiment_id)
     started_at = _utcnow()
 
     if not zone.exists(source_key):
@@ -371,7 +371,7 @@ def run(
     if load_all:
         dates = sorted(
             partitions.parse_dt(key)
-            for key in zone.list_keys(partitions.events_prefix())
+            for key in zone.list_keys(partitions.events_prefix(experiment_id))
         )
     else:
         dates = [partition_dt or (date.today() - timedelta(days=1))]

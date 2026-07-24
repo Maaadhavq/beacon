@@ -28,12 +28,16 @@ Exits non-zero on failure so CI or a deploy script can gate on it.
 import sys
 import time
 from datetime import date
+from pathlib import Path
 
-from sqlalchemy import create_engine, func, select, text
+# See scripts/seed_demo.py -- the repo root is not on sys.path for path-run scripts.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from beacon.config import settings
-from beacon.warehouse.database import Base
-from beacon.warehouse.models import EtlLoadAudit
+from sqlalchemy import create_engine, func, select, text  # noqa: E402
+
+from beacon.config import settings  # noqa: E402
+from beacon.warehouse.database import Base  # noqa: E402
+from beacon.warehouse.models import EtlLoadAudit  # noqa: E402
 
 
 def _redact(url: str) -> str:

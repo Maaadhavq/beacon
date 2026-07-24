@@ -152,7 +152,7 @@ def simulate(cfg: ExperimentConfig) -> SimulatedExperiment:
     pre_revenue = np.exp(cfg.pre_revenue_log_mean + cfg.pre_revenue_log_sd * z_pre)
     pre_purchases = rng.poisson(np.exp(0.35 * z_pre))
 
-    user_ids = np.char.add("u", np.char.zfill(np.arange(n).astype(str), 7))
+    user_ids = np.char.add(cfg.user_prefix, np.char.zfill(np.arange(n).astype(str), 7))
 
     start = np.datetime64(cfg.start_date)
     assigned_at = (

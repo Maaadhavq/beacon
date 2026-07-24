@@ -1,4 +1,4 @@
-"""Landing-zone round trips and the emit path.
+﻿"""Landing-zone round trips and the emit path.
 
 `AzureLandingZone` is not exercised here -- it needs a real Blob account, and a
 mock of the Azure SDK would only assert that the mock was called. What these
@@ -25,10 +25,22 @@ def zone(tmp_path):
 # --- Key layout --------------------------------------------------------------
 
 
+EXP = "exp_checkout_v2"
+
+
 def test_partition_keys_round_trip():
-    key = partitions.events_key(date(2026, 7, 22))
-    assert key == "events/dt=2026-07-22/events.parquet"
+    key = partitions.events_key(date(2026, 7, 22), EXP)
+    assert key == f"events/experiment_id={EXP}/dt=2026-07-22/events.parquet"
     assert partitions.parse_dt(key) == date(2026, 7, 22)
+
+
+def test_experiments_do_not_share_partitions():
+    """Experiment before date in the key. A shared `events/dt=.../` path would
+    have concurrent experiments silently overwriting each other."""
+    a = partitions.events_key(date(2026, 7, 22), "exp_a")
+    b = partitions.events_key(date(2026, 7, 22), "exp_b")
+    assert a != b
+    assert partitions.events_prefix("exp_a") not in b
 
 
 def test_a_key_without_a_partition_is_an_error():
@@ -51,9 +63,10 @@ def test_both_zones_implement_the_same_interface():
 
 def test_parquet_round_trip(zone):
     df = pd.DataFrame({"user_id": ["u1", "u2"], "revenue": [10.5, None]})
-    dest = zone.write_parquet(df, partitions.events_key(date(2026, 7, 22)))
+    key = partitions.events_key(date(2026, 7, 22), EXP)
+    dest = zone.write_parquet(df, key)
     assert "dt=2026-07-22" in dest
-    pd.testing.assert_frame_equal(zone.read_parquet(partitions.events_key(date(2026, 7, 22))), df)
+    pd.testing.assert_frame_equal(zone.read_parquet(key), df)
 
 
 def test_json_round_trip(zone):
@@ -63,26 +76,36 @@ def test_json_round_trip(zone):
 
 
 def test_exists_and_list_keys(zone):
-    assert zone.exists("events/dt=2026-07-22/events.parquet") is False
+    first = partitions.events_key(date(2026, 7, 22), EXP)
+    second = partitions.events_key(date(2026, 7, 23), EXP)
+
+    assert zone.exists(first) is False
     assert zone.list_keys() == []
 
-    zone.write_parquet(pd.DataFrame({"a": [1]}), partitions.events_key(date(2026, 7, 22)))
-    zone.write_parquet(pd.DataFrame({"a": [1]}), partitions.events_key(date(2026, 7, 23)))
+    zone.write_parquet(pd.DataFrame({"a": [1]}), first)
+    zone.write_parquet(pd.DataFrame({"a": [1]}), second)
     zone.write_json({"x": 1}, partitions.ground_truth_key("exp"))
 
-    assert zone.exists("events/dt=2026-07-22/events.parquet") is True
-    assert zone.list_keys(partitions.events_prefix()) == [
-        "events/dt=2026-07-22/events.parquet",
-        "events/dt=2026-07-23/events.parquet",
-    ]
+    assert zone.exists(first) is True
+    assert zone.list_keys(partitions.events_prefix(EXP)) == [first, second]
     assert len(zone.list_keys()) == 3
+
+
+def test_listing_by_experiment_excludes_other_experiments(zone):
+    zone.write_parquet(pd.DataFrame({"a": [1]}), partitions.events_key(date(2026, 7, 22), "exp_a"))
+    zone.write_parquet(pd.DataFrame({"a": [1]}), partitions.events_key(date(2026, 7, 22), "exp_b"))
+
+    assert len(zone.list_keys(partitions.events_prefix("exp_a"))) == 1
+    assert len(zone.list_keys(partitions.events_prefix())) == 2
 
 
 def test_local_zone_mirrors_the_blob_container_path(tmp_path):
     """The container name is a real path segment locally, so keys match prod."""
     zone = LocalLandingZone(tmp_path, container="raw")
-    zone.write_parquet(pd.DataFrame({"a": [1]}), "events/dt=2026-07-22/events.parquet")
-    assert (tmp_path / "raw" / "events" / "dt=2026-07-22" / "events.parquet").exists()
+    zone.write_parquet(pd.DataFrame({"a": [1]}), partitions.events_key(date(2026, 7, 22), EXP))
+    assert (
+        tmp_path / "raw" / "events" / f"experiment_id={EXP}" / "dt=2026-07-22" / "events.parquet"
+    ).exists()
 
 
 # --- The emit path -----------------------------------------------------------
@@ -155,3 +178,4 @@ def test_emit_is_idempotent(zone):
     assert first["partitions"] == second["partitions"]
     landed = sum(len(zone.read_parquet(k)) for k in zone.list_keys(partitions.events_prefix()))
     assert landed == first["events"]
+
