@@ -22,7 +22,7 @@ pandas>=2.0.0,<3.0.0
 pyarrow==23.0.1
 
 # --- Statistics ---
-numpy>=1.26.0,<2.0.0
+numpy>=2.1.0,<3.0.0
 scipy>=1.11.0          # >=1.11 for stats.false_discovery_control (our BH cross-check)
 
 # --- Real ingestion path ---
